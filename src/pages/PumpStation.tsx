@@ -1,42 +1,65 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { Gauge, Zap, Waves, ArrowDownUp, Activity, Power, PowerOff, MapPin, Clock } from 'lucide-react';
 import StatCard from '@/components/Card/StatCard';
 import StatusBadge from '@/components/Status/StatusBadge';
 import Chart from '@/components/Chart/Chart';
-import { pumpStations } from '@/mock';
+import { useAppStore } from '@/store/useAppStore';
 import type { PumpStation } from '@/types';
 
 export default function PumpStation() {
-  const [selectedStation, setSelectedStation] = useState<PumpStation>(pumpStations[0]);
+  const pumpStations = useAppStore((state) => state.pumpStations);
+  const togglePump = useAppStore((state) => state.togglePump);
 
-  const waterLevelGauge = {
-    series: [
-      {
-        type: 'gauge',
-        startAngle: 200,
-        endAngle: -20,
-        min: 0,
-        max: 5,
-        progress: { show: true, width: 18, itemStyle: { color: '#3E92CC' } },
-        axisLine: { lineStyle: { width: 18, color: [[1, 'rgba(255,255,255,0.1)']] } },
-        axisTick: { show: false },
-        splitLine: { show: false },
-        axisLabel: { show: false },
-        pointer: { show: false },
-        anchor: { show: false },
-        title: { show: false },
-        detail: {
-          valueAnimation: true,
-          fontSize: 32,
-          fontWeight: 'bold',
-          offsetCenter: [0, '10%'],
-          formatter: '{value} m',
-          color: '#fff',
-        },
-        data: [{ value: selectedStation.waterLevel }],
-      },
-    ],
+  const [selectedStationId, setSelectedStationId] = useState(pumpStations[0]?.id || '');
+
+  const selectedStation = useMemo(
+    () => pumpStations.find((s) => s.id === selectedStationId) || pumpStations[0],
+    [pumpStations, selectedStationId]
+  );
+
+  const stats = useMemo(() => {
+    const running = pumpStations.filter((s) => s.status === 'running').length;
+    const standby = pumpStations.filter((s) => s.status === 'standby').length;
+    const fault = pumpStations.filter((s) => s.status === 'fault').length;
+    const runningPumps = pumpStations.reduce((sum, s) => sum + s.runningPumps, 0);
+    return { running, standby, fault, runningPumps };
+  }, [pumpStations]);
+
+  const handleTogglePump = (stationId: string, pumpId: string) => {
+    togglePump(stationId, pumpId);
   };
+
+  const waterLevelGauge = useMemo(
+    () => ({
+      series: [
+        {
+          type: 'gauge',
+          startAngle: 200,
+          endAngle: -20,
+          min: 0,
+          max: 5,
+          progress: { show: true, width: 18, itemStyle: { color: '#3E92CC' } },
+          axisLine: { lineStyle: { width: 18, color: [[1, 'rgba(255,255,255,0.1)']] } },
+          axisTick: { show: false },
+          splitLine: { show: false },
+          axisLabel: { show: false },
+          pointer: { show: false },
+          anchor: { show: false },
+          title: { show: false },
+          detail: {
+            valueAnimation: true,
+            fontSize: 32,
+            fontWeight: 'bold',
+            offsetCenter: [0, '10%'],
+            formatter: '{value} m',
+            color: '#fff',
+          },
+          data: [{ value: selectedStation?.waterLevel || 0 }],
+        },
+      ],
+    }),
+    [selectedStation?.waterLevel]
+  );
 
   const flowChart = {
     grid: { left: '3%', right: '4%', bottom: '3%', top: '15%', containLabel: true },
@@ -127,13 +150,15 @@ export default function PumpStation() {
     ],
   };
 
+  if (!selectedStation) return null;
+
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-4 gap-4">
-        <StatCard title="运行中泵站" value="8" subtitle="座" icon={Waves} color="green" />
-        <StatCard title="备用泵站" value="3" subtitle="座" icon={Activity} color="blue" />
-        <StatCard title="故障泵站" value="1" subtitle="座" icon={Zap} color="red" />
-        <StatCard title="运行水泵" value="18" subtitle="台" icon={Gauge} color="cyan" />
+        <StatCard title="运行中泵站" value={stats.running} subtitle="座" icon={Waves} color="green" />
+        <StatCard title="备用泵站" value={stats.standby} subtitle="座" icon={Activity} color="blue" />
+        <StatCard title="故障泵站" value={stats.fault} subtitle="座" icon={Zap} color="red" />
+        <StatCard title="运行水泵" value={stats.runningPumps} subtitle="台" icon={Gauge} color="cyan" />
       </div>
 
       <div className="grid grid-cols-12 gap-6">
@@ -147,7 +172,7 @@ export default function PumpStation() {
               {pumpStations.map((station) => (
                 <button
                   key={station.id}
-                  onClick={() => setSelectedStation(station)}
+                  onClick={() => setSelectedStationId(station.id)}
                   className={`w-full text-left p-3 rounded-lg transition-all ${
                     selectedStation.id === station.id
                       ? 'bg-cyan-500/20 border border-cyan-500/40'
@@ -235,16 +260,40 @@ export default function PumpStation() {
                           </div>
                         </div>
                       )}
+                      {pump.status === 'standby' && (
+                        <div className="text-xs text-gray-500 py-2">
+                          待机中，可随时启动
+                        </div>
+                      )}
+                      {pump.status === 'fault' && (
+                        <div className="text-xs text-red-400 py-2">
+                          设备故障，正在维修
+                        </div>
+                      )}
                       <div className="mt-3 flex gap-2">
                         {pump.status === 'running' ? (
-                          <button className="flex-1 flex items-center justify-center gap-1 py-1.5 px-2 rounded-md bg-red-500/20 text-red-300 text-xs hover:bg-red-500/30 transition-colors">
+                          <button
+                            onClick={() => handleTogglePump(selectedStation.id, pump.id)}
+                            className="flex-1 flex items-center justify-center gap-1 py-1.5 px-2 rounded-md bg-red-500/20 text-red-300 text-xs hover:bg-red-500/30 transition-colors"
+                          >
                             <PowerOff className="w-3 h-3" />
                             停止
                           </button>
-                        ) : (
-                          <button className="flex-1 flex items-center justify-center gap-1 py-1.5 px-2 rounded-md bg-emerald-500/20 text-emerald-300 text-xs hover:bg-emerald-500/30 transition-colors">
+                        ) : pump.status === 'standby' ? (
+                          <button
+                            onClick={() => handleTogglePump(selectedStation.id, pump.id)}
+                            className="flex-1 flex items-center justify-center gap-1 py-1.5 px-2 rounded-md bg-emerald-500/20 text-emerald-300 text-xs hover:bg-emerald-500/30 transition-colors"
+                          >
                             <Power className="w-3 h-3" />
                             启动
+                          </button>
+                        ) : (
+                          <button
+                            disabled
+                            className="flex-1 flex items-center justify-center gap-1 py-1.5 px-2 rounded-md bg-gray-500/10 text-gray-500 text-xs cursor-not-allowed"
+                          >
+                            <Zap className="w-3 h-3" />
+                            故障中
                           </button>
                         )}
                       </div>

@@ -3,6 +3,7 @@ import { BarChart3, AlertTriangle, FileText, Clock, MapPin, User, Users, Package
 import StatCard from '@/components/Card/StatCard';
 import StatusBadge from '@/components/Status/StatusBadge';
 import Chart from '@/components/Chart/Chart';
+import { useAppStore } from '@/store/useAppStore';
 import { emergencyEvents, monthlyStatistics } from '@/mock';
 
 const tabs = [
@@ -10,8 +11,21 @@ const tabs = [
   { id: 'report', label: '防汛报告', icon: FileText },
 ];
 
+const reportTypeMap: Record<string, string> = {
+  monthly: '月报',
+  quarterly: '季报',
+  yearly: '年报',
+  custom: '自定义',
+};
+
 export default function Statistics() {
+  const reports = useAppStore((state) => state.reports);
+  const addReport = useAppStore((state) => state.addReport);
+  const downloadReport = useAppStore((state) => state.downloadReport);
+
   const [activeTab, setActiveTab] = useState('emergency');
+  const [reportType, setReportType] = useState('monthly');
+  const [reportPeriod, setReportPeriod] = useState('');
 
   const activeEvents = emergencyEvents.filter((e) => e.status !== 'resolved');
   const resolvedEvents = emergencyEvents.filter((e) => e.status === 'resolved');
@@ -126,6 +140,62 @@ export default function Statistics() {
     ],
   };
 
+  const handleGenerateReport = () => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth() + 1;
+    const typeName = reportTypeMap[reportType] || '月报';
+    
+    let title = '';
+    let period = '';
+    
+    if (reportType === 'monthly') {
+      period = `${year}年${month}月`;
+      title = `${period}防汛工作月报`;
+    } else if (reportType === 'quarterly') {
+      const quarter = Math.ceil(month / 3);
+      period = `${year}年第${quarter}季度`;
+      title = `${period}防汛工作报告`;
+    } else if (reportType === 'yearly') {
+      period = `${year}年度`;
+      title = `${period}防汛工作总结报告`;
+    } else {
+      period = reportPeriod || '自定义周期';
+      title = `${period}防汛工作报告`;
+    }
+
+    addReport({
+      title,
+      type: typeName as any,
+    });
+  };
+
+  const handleExportAllReports = () => {
+    const publishedReports = reports.filter((r) => r.status === '已发布');
+    if (publishedReports.length === 0) return;
+
+    const allContent = publishedReports
+      .map((r) => `=========================================\n${r.title}\n=========================================\n${r.content || ''}\n\n`)
+      .join('\n');
+
+    const blob = new Blob([allContent], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `防汛报告汇总_${new Date().toISOString().split('T')[0]}.txt`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadReport = (reportId: string) => {
+    downloadReport(reportId);
+  };
+
+  const publishedCount = reports.filter((r) => r.status === '已发布').length;
+  const pendingCount = reports.filter((r) => r.status === '待生成').length;
+
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-4 gap-4">
@@ -140,8 +210,8 @@ export default function Statistics() {
           <>
             <StatCard title="累计降雨量" value="210" subtitle="mm" icon={TrendingUp} color="cyan" />
             <StatCard title="内涝事件" value="8" subtitle="起" icon={AlertTriangle} color="red" />
-            <StatCard title="设施养护" value="28" subtitle="次" icon={BarChart3} color="green" />
-            <StatCard title="物资消耗" value="12" subtitle="类" icon={Package} color="yellow" />
+            <StatCard title="已发布报告" value={publishedCount} subtitle="份" icon={FileText} color="green" />
+            <StatCard title="待生成报告" value={pendingCount} subtitle="份" icon={Package} color="yellow" />
           </>
         )}
       </div>
@@ -334,7 +404,10 @@ export default function Statistics() {
                             <option value="year">本年度</option>
                           </select>
                         </div>
-                        <button className="px-3 py-1.5 rounded-lg text-sm bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/30 transition-colors flex items-center gap-1">
+                        <button
+                          onClick={handleExportAllReports}
+                          className="px-3 py-1.5 rounded-lg text-sm bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/30 transition-colors flex items-center gap-1"
+                        >
                           <Download className="w-4 h-4" />
                           导出报告
                         </button>
@@ -342,16 +415,9 @@ export default function Statistics() {
                     </div>
 
                     <div className="space-y-3">
-                      {[
-                        { title: '2026年6月防汛工作月报', date: '2026-06-17', type: '月报', status: '已发布' },
-                        { title: '2026年第二季度防汛工作报告', date: '2026-06-30', type: '季报', status: '待生成' },
-                        { title: '2026年5月防汛工作月报', date: '2026-05-31', type: '月报', status: '已发布' },
-                        { title: '2026年4月防汛工作月报', date: '2026-04-30', type: '月报', status: '已发布' },
-                        { title: '2026年第一季度防汛工作报告', date: '2026-03-31', type: '季报', status: '已发布' },
-                        { title: '2025年度防汛工作总结报告', date: '2025-12-31', type: '年报', status: '已发布' },
-                      ].map((report, index) => (
+                      {reports.map((report) => (
                         <div
-                          key={index}
+                          key={report.id}
                           className="p-4 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 transition-colors cursor-pointer flex items-center justify-between"
                         >
                           <div className="flex items-center gap-3">
@@ -374,7 +440,11 @@ export default function Statistics() {
                               {report.status}
                             </span>
                             {report.status === '已发布' && (
-                              <button className="p-1.5 rounded hover:bg-white/10 text-gray-400 hover:text-cyan-300 transition-colors">
+                              <button
+                                onClick={() => handleDownloadReport(report.id)}
+                                className="p-1.5 rounded hover:bg-white/10 text-gray-400 hover:text-cyan-300 transition-colors"
+                                title="下载报告"
+                              >
                                 <Download className="w-4 h-4" />
                               </button>
                             )}
@@ -427,7 +497,11 @@ export default function Statistics() {
                     <div className="space-y-3 mb-4">
                       <div>
                         <label className="text-xs text-gray-400 mb-1 block">报告类型</label>
-                        <select className="w-full bg-white/5 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500/50">
+                        <select
+                          value={reportType}
+                          onChange={(e) => setReportType(e.target.value)}
+                          className="w-full bg-white/5 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500/50"
+                        >
                           <option value="monthly">月报</option>
                           <option value="quarterly">季报</option>
                           <option value="yearly">年报</option>
@@ -438,12 +512,17 @@ export default function Statistics() {
                         <label className="text-xs text-gray-400 mb-1 block">统计周期</label>
                         <input
                           type="text"
-                          placeholder="选择时间范围"
+                          value={reportPeriod}
+                          onChange={(e) => setReportPeriod(e.target.value)}
+                          placeholder={reportType === 'monthly' ? '如：2026年6月' : reportType === 'quarterly' ? '如：2026年第二季度' : reportType === 'yearly' ? '如：2026年度' : '选择时间范围'}
                           className="w-full bg-white/5 border border-white/10 rounded px-3 py-2 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50"
                         />
                       </div>
                     </div>
-                    <button className="w-full py-2.5 rounded-lg bg-cyan-500/30 text-cyan-200 text-sm font-medium hover:bg-cyan-500/40 transition-colors flex items-center justify-center gap-1">
+                    <button
+                      onClick={handleGenerateReport}
+                      className="w-full py-2.5 rounded-lg bg-cyan-500/30 text-cyan-200 text-sm font-medium hover:bg-cyan-500/40 transition-colors flex items-center justify-center gap-1"
+                    >
                       <FileText className="w-4 h-4" />
                       生成报告
                     </button>

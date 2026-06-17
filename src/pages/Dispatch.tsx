@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Settings2, Package, Power, PowerOff, Play, Pause, Clock, MapPin, ArrowUpDown, Warehouse, AlertTriangle, Plus, Minus, FileText, History } from 'lucide-react';
+import { Settings2, Package, Power, PowerOff, Play, Pause, Clock, MapPin, ArrowUpDown, Warehouse, AlertTriangle, Plus, Minus, FileText, History, X, Check, User } from 'lucide-react';
 import StatCard from '@/components/Card/StatCard';
 import StatusBadge from '@/components/Status/StatusBadge';
-import { pumpStations, floodMaterials } from '@/mock';
+import { useAppStore } from '@/store/useAppStore';
+import type { FloodMaterial } from '@/types';
 
 const tabs = [
   { id: 'dispatch', label: '泵站调度', icon: Settings2 },
@@ -10,39 +11,108 @@ const tabs = [
 ];
 
 const dispatchSchemes = [
-  { id: 1, name: '日常调度方案', description: '正常天气下的泵站运行调度', pumps: 2 },
-  { id: 2, name: '强降雨预案', description: '强降雨天气下的排涝调度', pumps: '全开' },
+  { id: 1, name: '日常调度方案', description: '正常天气下的泵站运行调度', pumps: '运行2台' },
+  { id: 2, name: '强降雨预案', description: '强降雨天气下的排涝调度', pumps: '水泵全开' },
   { id: 3, name: '应急排涝方案', description: '内涝应急情况下的全力排涝', pumps: '全部+备用' },
 ];
 
-const dispatchRecords = [
-  { id: 1, time: '2026-06-17 10:30', station: '城东泵站', action: '启动3号泵', operator: '李调度', status: 'completed' },
-  { id: 2, time: '2026-06-17 09:15', station: '中心泵站', action: '启动5号泵', operator: '王调度', status: 'completed' },
-  { id: 3, time: '2026-06-17 08:45', station: '城北泵站', action: '切换至应急模式', operator: '张指挥', status: 'completed' },
-  { id: 4, time: '2026-06-17 07:20', station: '城西泵站', action: '启动2号泵', operator: '李调度', status: 'completed' },
-];
+interface ModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  title: string;
+  children: React.ReactNode;
+}
+
+function Modal({ isOpen, onClose, title, children }: ModalProps) {
+  if (!isOpen) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center">
+      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
+      <div className="relative w-full max-w-md rounded-xl border border-white/10 bg-[#0a1929] p-6 shadow-2xl">
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-lg font-semibold text-white">{title}</h3>
+          <button onClick={onClose} className="p-1 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-colors">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
 
 export default function Dispatch() {
   const [activeTab, setActiveTab] = useState('dispatch');
-  const [selectedStation, setSelectedStation] = useState(pumpStations[0]);
+  const [selectedStationId, setSelectedStationId] = useState('ps001');
   const [selectedScheme, setSelectedScheme] = useState(1);
+  const [inboundModal, setInboundModal] = useState(false);
+  const [outboundModal, setOutboundModal] = useState(false);
+  const [selectedMaterial, setSelectedMaterial] = useState<FloodMaterial | null>(null);
+  const [quantity, setQuantity] = useState(100);
+
+  const { pumpStations, materials, dispatchRecords, currentUser, togglePump, executeDispatchScheme, updateMaterialStock, applyMaterialRestock } = useAppStore();
+
+  const selectedStation = pumpStations.find(s => s.id === selectedStationId) || pumpStations[0];
+  const runningPumps = pumpStations.reduce((sum, s) => sum + s.runningPumps, 0);
+  const totalPumps = pumpStations.reduce((sum, s) => sum + s.pumpCount, 0);
+  const todayRecords = dispatchRecords.filter(r => r.time.startsWith('2026-06-17')).length;
+  const abnormalMaterials = materials.filter(m => m.status !== 'normal');
+
+  const handleTogglePump = (pumpId: string) => {
+    togglePump(selectedStationId, pumpId);
+  };
+
+  const handleExecuteScheme = () => {
+    executeDispatchScheme(selectedStationId, selectedScheme);
+  };
+
+  const openInboundModal = (material: FloodMaterial) => {
+    setSelectedMaterial(material);
+    setQuantity(100);
+    setInboundModal(true);
+  };
+
+  const openOutboundModal = (material: FloodMaterial) => {
+    setSelectedMaterial(material);
+    setQuantity(50);
+    setOutboundModal(true);
+  };
+
+  const handleInbound = () => {
+    if (selectedMaterial && quantity > 0) {
+      updateMaterialStock(selectedMaterial.id, quantity, 'in');
+      setInboundModal(false);
+    }
+  };
+
+  const handleOutbound = () => {
+    if (selectedMaterial && quantity > 0 && quantity <= selectedMaterial.quantity) {
+      updateMaterialStock(selectedMaterial.id, quantity, 'out');
+      setOutboundModal(false);
+    }
+  };
+
+  const handleApplyRestock = () => {
+    const ids = abnormalMaterials.map(m => m.id);
+    applyMaterialRestock(ids);
+  };
 
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-4 gap-4">
         {activeTab === 'dispatch' ? (
           <>
-            <StatCard title="可调度泵站" value="10" subtitle="座" icon={Settings2} color="cyan" />
-            <StatCard title="运行水泵" value="18" subtitle="台" icon={Power} color="green" />
-            <StatCard title="备用泵组" value="8" subtitle="台" icon={Pause} color="blue" />
-            <StatCard title="今日调度" value="12" subtitle="次" icon={History} color="yellow" />
+            <StatCard title="可调度泵站" value={pumpStations.length} subtitle="座" icon={Settings2} color="cyan" />
+            <StatCard title="运行水泵" value={runningPumps} subtitle={`/ ${totalPumps} 台`} icon={Power} color="green" />
+            <StatCard title="备用泵组" value={totalPumps - runningPumps - pumpStations.reduce((s, st) => s + st.pumps.filter(p => p.status === 'fault').length, 0)} subtitle="台" icon={Pause} color="blue" />
+            <StatCard title="今日调度" value={todayRecords} subtitle="次" icon={History} color="yellow" />
           </>
         ) : (
           <>
-            <StatCard title="物资类别" value="8" subtitle="类" icon={Package} color="cyan" />
+            <StatCard title="物资类别" value={new Set(materials.map(m => m.category)).size} subtitle="类" icon={Package} color="cyan" />
             <StatCard title="仓库数量" value="5" subtitle="个" icon={Warehouse} color="blue" />
-            <StatCard title="库存充足" value="6" subtitle="类" icon={Package} color="green" />
-            <StatCard title="库存预警" value="2" subtitle="类" icon={AlertTriangle} color="red" />
+            <StatCard title="库存充足" value={materials.filter(m => m.status === 'normal').length} subtitle="类" icon={Package} color="green" />
+            <StatCard title="库存预警" value={abnormalMaterials.length} subtitle="类" icon={AlertTriangle} color="red" />
           </>
         )}
       </div>
@@ -78,9 +148,9 @@ export default function Dispatch() {
                     {pumpStations.map((station) => (
                       <button
                         key={station.id}
-                        onClick={() => setSelectedStation(station)}
+                        onClick={() => setSelectedStationId(station.id)}
                         className={`w-full text-left p-3 rounded-lg transition-all ${
-                          selectedStation.id === station.id
+                          selectedStationId === station.id
                             ? 'bg-cyan-500/20 border border-cyan-500/40'
                             : 'bg-white/5 border border-transparent hover:bg-white/10'
                         }`}
@@ -90,7 +160,7 @@ export default function Dispatch() {
                           <StatusBadge status={station.status} size="sm" showDot={false} />
                         </div>
                         <div className="text-xs text-gray-400">
-                          {station.runningPumps}/{station.pumpCount} 运行中
+                          <span className="text-cyan-300 font-mono">{station.runningPumps}</span>/{station.pumpCount} 运行中
                         </div>
                       </button>
                     ))}
@@ -112,11 +182,14 @@ export default function Dispatch() {
                       >
                         <div className="text-white text-sm font-medium mb-1">{scheme.name}</div>
                         <div className="text-xs text-gray-400 mb-1">{scheme.description}</div>
-                        <div className="text-xs text-cyan-400">运行水泵: {scheme.pumps}</div>
+                        <div className="text-xs text-cyan-400">{scheme.pumps}</div>
                       </button>
                     ))}
                   </div>
-                  <button className="w-full mt-3 py-2 rounded-lg bg-cyan-500/20 text-cyan-300 text-sm font-medium hover:bg-cyan-500/30 transition-colors flex items-center justify-center gap-1">
+                  <button
+                    onClick={handleExecuteScheme}
+                    className="w-full mt-3 py-2 rounded-lg bg-cyan-500/20 text-cyan-300 text-sm font-medium hover:bg-cyan-500/30 transition-colors flex items-center justify-center gap-1"
+                  >
                     <Play className="w-4 h-4" />
                     执行方案
                   </button>
@@ -159,7 +232,12 @@ export default function Dispatch() {
                           <span className="text-white font-medium">{pump.name}</span>
                           <StatusBadge status={pump.status} size="sm" />
                         </div>
-                        {pump.status !== 'fault' ? (
+                        {pump.status === 'fault' ? (
+                          <div className="text-center">
+                            <p className="text-xs text-red-400 mb-2">设备故障，维修中</p>
+                            <button className="text-xs text-cyan-400 hover:text-cyan-300">查看详情</button>
+                          </div>
+                        ) : (
                           <>
                             <div className="grid grid-cols-2 gap-2 text-xs mb-3">
                               <div className="text-gray-400">
@@ -170,6 +248,7 @@ export default function Dispatch() {
                               </div>
                             </div>
                             <button
+                              onClick={() => handleTogglePump(pump.id)}
                               className={`w-full py-2 rounded-md text-sm font-medium flex items-center justify-center gap-1 transition-colors ${
                                 pump.status === 'running'
                                   ? 'bg-red-500/20 text-red-300 hover:bg-red-500/30'
@@ -183,11 +262,6 @@ export default function Dispatch() {
                               )}
                             </button>
                           </>
-                        ) : (
-                          <div className="text-center">
-                            <p className="text-xs text-red-400 mb-2">设备故障，维修中</p>
-                            <button className="text-xs text-cyan-400 hover:text-cyan-300">查看详情</button>
-                          </div>
                         )}
                       </div>
                     ))}
@@ -199,8 +273,16 @@ export default function Dispatch() {
                       <span className="text-yellow-300 text-sm font-medium">调度提醒</span>
                     </div>
                     <p className="text-xs text-gray-400">
-                      当前水位 {selectedStation.waterLevel}m，接近警戒水位，建议增加运行水泵数量。
+                      当前水位 {selectedStation.waterLevel}m，{selectedStation.waterLevel > 2.5 ? '已超过警戒水位，建议立即增加运行水泵。' : '接近警戒水位，建议增加运行水泵数量。'}
                     </p>
+                  </div>
+
+                  <div className="mt-3 text-xs text-gray-500 flex items-center gap-1">
+                    <User className="w-3 h-3" />
+                    当前操作人：<span className="text-cyan-400">{currentUser}</span>
+                    <span className="mx-2">·</span>
+                    <Clock className="w-3 h-3" />
+                    最后更新：{selectedStation.updateTime}
                   </div>
                 </div>
               </div>
@@ -218,13 +300,16 @@ export default function Dispatch() {
                           <span className="text-white text-sm font-medium">{record.station}</span>
                           <StatusBadge status={record.status as any} size="sm" showDot={false} />
                         </div>
-                        <p className="text-xs text-cyan-300 mb-1">{record.action}</p>
+                        <p className="text-xs text-cyan-300 mb-1 font-medium">{record.action}</p>
                         <div className="flex items-center justify-between text-xs text-gray-500">
                           <span className="flex items-center gap-1">
                             <Clock className="w-3 h-3" />
                             {record.time}
                           </span>
-                          <span>{record.operator}</span>
+                          <span className="flex items-center gap-1">
+                            <User className="w-3 h-3" />
+                            {record.operator}
+                          </span>
                         </div>
                       </div>
                     ))}
@@ -241,7 +326,7 @@ export default function Dispatch() {
                   <div key={index} className="p-4 rounded-xl bg-white/5 border border-white/10 text-center hover:bg-white/10 transition-colors cursor-pointer">
                     <p className="text-gray-400 text-sm">{category}</p>
                     <p className="text-2xl font-bold text-white mt-2">
-                      {floodMaterials.filter((m) =>
+                      {materials.filter((m) =>
                         category === '抢险物资' ? m.category === '抢险物资' :
                         category === '设备' ? m.category === '设备' :
                         category === '防护用品' ? m.category === '防护用品' :
@@ -261,16 +346,6 @@ export default function Dispatch() {
                         <Package className="w-5 h-5 text-cyan-400" />
                         物资库存列表
                       </h3>
-                      <div className="flex gap-2">
-                        <button className="px-3 py-1.5 rounded-lg text-sm bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/30 transition-colors flex items-center gap-1">
-                          <Plus className="w-4 h-4" />
-                          入库
-                        </button>
-                        <button className="px-3 py-1.5 rounded-lg text-sm bg-orange-500/20 text-orange-300 hover:bg-orange-500/30 transition-colors flex items-center gap-1">
-                          <Minus className="w-4 h-4" />
-                          出库
-                        </button>
-                      </div>
                     </div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-sm">
@@ -285,22 +360,40 @@ export default function Dispatch() {
                           </tr>
                         </thead>
                         <tbody>
-                          {floodMaterials.map((material) => (
+                          {materials.map((material) => (
                             <tr key={material.id} className="border-b border-white/5 text-white hover:bg-white/5 transition-colors">
                               <td className="px-4 py-3 font-medium">{material.name}</td>
                               <td className="px-4 py-3 text-gray-400">{material.category}</td>
                               <td className="px-4 py-3 font-mono">
-                                {material.quantity} {material.unit}
+                                <span className={material.quantity === 0 ? 'text-red-400' : material.status === 'insufficient' ? 'text-yellow-400' : 'text-emerald-400'}>
+                                  {material.quantity}
+                                </span> {material.unit}
                               </td>
                               <td className="px-4 py-3 text-gray-400">{material.warehouse}</td>
                               <td className="px-4 py-3">
                                 <StatusBadge status={material.status} size="sm" />
                               </td>
                               <td className="px-4 py-3">
-                                <button className="text-cyan-400 hover:text-cyan-300 text-xs flex items-center gap-0.5">
-                                  <FileText className="w-3.5 h-3.5" />
-                                  详情
-                                </button>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    onClick={() => openInboundModal(material)}
+                                    className="p-1.5 rounded text-cyan-400 hover:bg-cyan-500/10 transition-colors"
+                                    title="入库"
+                                  >
+                                    <Plus className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    onClick={() => openOutboundModal(material)}
+                                    disabled={material.quantity === 0}
+                                    className="p-1.5 rounded text-orange-400 hover:bg-orange-500/10 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                    title="出库"
+                                  >
+                                    <Minus className="w-4 h-4" />
+                                  </button>
+                                  <button className="p-1.5 rounded text-gray-400 hover:bg-white/10 transition-colors" title="详情">
+                                    <FileText className="w-4 h-4" />
+                                  </button>
+                                </div>
                               </td>
                             </tr>
                           ))}
@@ -318,11 +411,11 @@ export default function Dispatch() {
                     </h3>
                     <div className="space-y-3">
                       {[
-                        { name: '中心仓库', count: 15, status: 'normal' },
-                        { name: '东区仓库', count: 8, status: 'normal' },
-                        { name: '西区仓库', count: 6, status: 'insufficient' },
-                        { name: '南区仓库', count: 10, status: 'normal' },
-                        { name: '北区仓库', count: 5, status: 'out_of_stock' },
+                        { name: '中心仓库', count: materials.filter(m => m.warehouse === '中心仓库').length, status: 'normal' },
+                        { name: '东区仓库', count: 4, status: 'normal' },
+                        { name: '西区仓库', count: 2, status: 'insufficient' },
+                        { name: '南区仓库', count: 3, status: 'normal' },
+                        { name: '北区仓库', count: 1, status: 'out_of_stock' },
                       ].map((warehouse, index) => (
                         <div key={index} className="p-3 rounded-lg bg-white/5 flex items-center justify-between">
                           <div className="flex items-center gap-2">
@@ -338,26 +431,42 @@ export default function Dispatch() {
                     </div>
                   </div>
 
-                  <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4">
+                  <div className={`rounded-xl border p-4 ${abnormalMaterials.length > 0 ? 'border-red-500/30 bg-red-500/10' : 'border-emerald-500/30 bg-emerald-500/10'}`}>
                     <div className="flex items-center gap-2 mb-3">
-                      <AlertTriangle className="w-5 h-5 text-red-400" />
-                      <h3 className="text-red-300 font-semibold">库存预警</h3>
+                      {abnormalMaterials.length > 0 ? (
+                        <AlertTriangle className="w-5 h-5 text-red-400" />
+                      ) : (
+                        <Check className="w-5 h-5 text-emerald-400" />
+                      )}
+                      <h3 className={`font-semibold ${abnormalMaterials.length > 0 ? 'text-red-300' : 'text-emerald-300'}`}>
+                        {abnormalMaterials.length > 0 ? '库存预警' : '库存正常'}
+                      </h3>
                     </div>
-                    <div className="space-y-2">
-                      {floodMaterials.filter((m) => m.status !== 'normal').map((material) => (
-                        <div key={material.id} className="p-2 rounded-md bg-black/20 flex items-center justify-between">
-                          <span className="text-white text-sm">{material.name}</span>
-                          <span className={`text-xs ${
-                            material.status === 'out_of_stock' ? 'text-red-400' : 'text-yellow-400'
-                          }`}>
-                            {material.quantity} {material.unit}
-                          </span>
+                    {abnormalMaterials.length > 0 ? (
+                      <>
+                        <div className="space-y-2 mb-3">
+                          {abnormalMaterials.map((material) => (
+                            <div key={material.id} className="p-2 rounded-md bg-black/20 flex items-center justify-between">
+                              <span className="text-white text-sm">{material.name}</span>
+                              <span className={`text-xs ${
+                                material.status === 'out_of_stock' ? 'text-red-400' : 'text-yellow-400'
+                              }`}>
+                                {material.quantity} {material.unit}
+                              </span>
+                            </div>
+                          ))}
                         </div>
-                      ))}
-                    </div>
-                    <button className="w-full mt-3 py-2 rounded-md bg-red-500/20 text-red-300 text-sm hover:bg-red-500/30 transition-colors">
-                      申请补充物资
-                    </button>
+                        <button
+                          onClick={handleApplyRestock}
+                          className="w-full py-2 rounded-md bg-cyan-500/20 text-cyan-300 text-sm hover:bg-cyan-500/30 transition-colors flex items-center justify-center gap-1"
+                        >
+                          <Plus className="w-4 h-4" />
+                          申请补充物资
+                        </button>
+                      </>
+                    ) : (
+                      <p className="text-sm text-emerald-300">所有物资库存充足</p>
+                    )}
                   </div>
                 </div>
               </div>
@@ -365,6 +474,130 @@ export default function Dispatch() {
           )}
         </div>
       </div>
+
+      <Modal isOpen={inboundModal} onClose={() => setInboundModal(false)} title="物资入库">
+        {selectedMaterial && (
+          <div className="space-y-4">
+            <div className="p-3 rounded-lg bg-white/5">
+              <p className="text-white font-medium">{selectedMaterial.name}</p>
+              <p className="text-sm text-gray-400 mt-1">当前库存：<span className="text-cyan-300 font-mono">{selectedMaterial.quantity} {selectedMaterial.unit}</span></p>
+            </div>
+            <div>
+              <label className="block text-sm text-gray-400 mb-2">入库数量</label>
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => setQuantity(Math.max(1, quantity - 50))}
+                  className="w-10 h-10 rounded-lg bg-white/5 text-white hover:bg-white/10 transition-colors flex items-center justify-center"
+                >
+                  <Minus className="w-4 h-4" />
+                </button>
+                <input
+                  type="number"
+                  value={quantity}
+                  onChange={(e) => setQuantity(Math.max(1, parseInt(e.target.value) || 0))}
+                  className="flex-1 h-10 rounded-lg border border-white/10 bg-white/5 px-4 text-center text-white font-mono focus:outline-none focus:border-cyan-500/50"
+                />
+                <button
+                  onClick={() => setQuantity(quantity + 50)}
+                  className="w-10 h-10 rounded-lg bg-white/5 text-white hover:bg-white/10 transition-colors flex items-center justify-center"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+                <span className="text-gray-400 text-sm w-10">{selectedMaterial.unit}</span>
+              </div>
+            </div>
+            <div className="p-3 rounded-lg bg-cyan-500/10 border border-cyan-500/20">
+              <p className="text-sm text-cyan-300">
+                入库后库存：<span className="font-mono font-bold">{selectedMaterial.quantity + quantity}</span> {selectedMaterial.unit}
+              </p>
+            </div>
+            <div className="flex gap-3">
+              <button
+                onClick={() => setInboundModal(false)}
+                className="flex-1 py-2.5 rounded-lg bg-white/5 text-gray-300 hover:bg-white/10 transition-colors"
+              >
+                取消
+              </button>
+              <button
+                onClick={handleInbound}
+                className="flex-1 py-2.5 rounded-lg bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/30 transition-colors flex items-center justify-center gap-1"
+              >
+                <Check className="w-4 h-4" />
+                确认入库
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal isOpen={outboundModal} onClose={() => setOutboundModal(false)} title="物资出库">
+        {selectedMaterial && (
+          <div className="space-y-4">
+            <div className="p-3 rounded-lg bg-white/5">
+              <p className="text-white font-medium">{selectedMaterial.name}</p>
+              <p className="text-sm text-gray-400 mt-1">当前库存：<span className="text-cyan-300 font-mono">{selectedMaterial.quantity} {selectedMaterial.unit}</span></p>
+            </div>
+            <div>
+              <label className="block text-sm text-gray-400 mb-2">出库数量</label>
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => setQuantity(Math.max(1, quantity - 50))}
+                  className="w-10 h-10 rounded-lg bg-white/5 text-white hover:bg-white/10 transition-colors flex items-center justify-center"
+                >
+                  <Minus className="w-4 h-4" />
+                </button>
+                <input
+                  type="number"
+                  value={quantity}
+                  onChange={(e) => setQuantity(Math.max(1, Math.min(selectedMaterial.quantity, parseInt(e.target.value) || 0)))}
+                  className="flex-1 h-10 rounded-lg border border-white/10 bg-white/5 px-4 text-center text-white font-mono focus:outline-none focus:border-cyan-500/50"
+                />
+                <button
+                  onClick={() => setQuantity(Math.min(selectedMaterial.quantity, quantity + 50))}
+                  className="w-10 h-10 rounded-lg bg-white/5 text-white hover:bg-white/10 transition-colors flex items-center justify-center"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+                <span className="text-gray-400 text-sm w-10">{selectedMaterial.unit}</span>
+              </div>
+              {quantity > selectedMaterial.quantity && (
+                <p className="text-xs text-red-400 mt-2">出库数量不能超过当前库存</p>
+              )}
+            </div>
+            <div className={`p-3 rounded-lg border ${
+              selectedMaterial.quantity - quantity === 0
+                ? 'bg-red-500/10 border-red-500/20'
+                : selectedMaterial.quantity - quantity < 50 && selectedMaterial.unit === '袋'
+                ? 'bg-yellow-500/10 border-yellow-500/20'
+                : 'bg-emerald-500/10 border-emerald-500/20'
+            }`}>
+              <p className={`text-sm ${
+                selectedMaterial.quantity - quantity === 0 ? 'text-red-300' :
+                selectedMaterial.quantity - quantity < 50 && selectedMaterial.unit === '袋' ? 'text-yellow-300' : 'text-emerald-300'
+              }`}>
+                出库后库存：<span className="font-mono font-bold">{selectedMaterial.quantity - quantity}</span> {selectedMaterial.unit}
+                {selectedMaterial.quantity - quantity === 0 && '（库存将清空）'}
+              </p>
+            </div>
+            <div className="flex gap-3">
+              <button
+                onClick={() => setOutboundModal(false)}
+                className="flex-1 py-2.5 rounded-lg bg-white/5 text-gray-300 hover:bg-white/10 transition-colors"
+              >
+                取消
+              </button>
+              <button
+                onClick={handleOutbound}
+                disabled={quantity > selectedMaterial.quantity}
+                className="flex-1 py-2.5 rounded-lg bg-orange-500/20 text-orange-300 hover:bg-orange-500/30 transition-colors flex items-center justify-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <Check className="w-4 h-4" />
+                确认出库
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }
